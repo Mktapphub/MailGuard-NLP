@@ -1,130 +1,113 @@
-# MailGuard NLP
+# MailGuard NLP — Real-Time Gmail Spam Filter & Auto-Deleter
 
-**MailGuard NLP** is a self-hosted, real-time Gmail spam filtering and auto-deletion system powered by **scikit-learn**, **FastAPI**, and **Python IMAP**—with Docker Compose deployment and an optional n8n workflow.
+**MailGuard NLP** is an end-to-end, containerized email classification and automation service built with **Python**, **scikit-learn**, **FastAPI**, and **Docker Compose**. It scores incoming Gmail messages in real time over IMAP, explains the top spam triggers behind each decision, and automatically routes or deletes spam using a 3-tier confidence policy—without relying on external LLM APIs or OAuth browser flows.
 
-Instead of relying on external LLM APIs, MailGuard NLP combines word and character TF-IDF n-grams with behavioral text signals in a unified `scikit-learn` pipeline to score incoming emails, explain top spam triggers, and automatically route or delete high-confidence spam.
+---
 
-## Key Features
+## Tech Stack
 
-* **Hybrid NLP Pipeline (`FeatureUnion`)**: Combines word n-grams `(1, 2)`, character n-grams `(3, 5)`, and 5 engineered behavioral features (character length, uppercase ratio, digit count, exclamation count, and URL count) with a balanced Logistic Regression classifier.
+| Layer | Technologies |
+| :--- | :--- |
+| **Machine Learning & NLP** | `scikit-learn` (`FeatureUnion`, `TfidfVectorizer`, `LogisticRegression`, `MultinomialNB`), `pandas`, `numpy`, `joblib` |
+| **Backend & Web UI** | `FastAPI`, `Uvicorn`, `Pydantic`, HTML/JavaScript dashboard |
+| **Email Automation** | Python `imaplib` + `email` worker, optional `n8n` workflow (`n8n_gmail_nlp_filter.json`) |
+| **Infrastructure** | `Docker`, `Docker Compose`, `.env` configuration, CSV-backed logging & feedback persistence |
 
-* **Smart Text Normalization**: Preserves spam signals by replacing URLs (`urltoken`), emails (`emailtoken`), currency values (`moneytoken`), and phone/long numbers (`phonetoken`) before stripping punctuation.
+---
 
-* **3-Tier Confidence Routing**:
+## System Architecture
 
-  * **Delete (`>= 0.90`)**: Moves high-confidence spam directly to `[Gmail]/Trash`.
+1. **Ingestion (`gmail_worker.py` or `n8n_gmail_nlp_filter.json`)**: Polls Gmail `INBOX` via `IMAP4_SSL` for `UNSEEN` messages, decodes MIME headers and plain-text bodies, and sends `{subject, body, sender}` to the inference API.
+2. **Inference (`api.py`)**: Scores the email using the pre-trained `spam_filter_pipeline.joblib`, extracts the top 5 word n-gram spam triggers, logs the prediction to `filter_logs.csv`, and returns an action (`delete`, `review`, or `keep`).
+3. **Automated Routing**:
+   - `delete` (`>= 0.90`): Moves high-confidence spam to `[Gmail]/Trash` and flags it `\Deleted`.
+   - `review` (`0.60 – 0.89`): Moves borderline messages to `[Gmail]/Spam` for manual inspection.
+   - `keep` (`< 0.60`): Leaves legitimate emails untouched in `INBOX`.
+4. **Continuous Retraining (`POST /feedback` + `train_model.py`)**: Stores user corrections (`ham` / `spam`) in `feedback.csv` and merges them into subsequent training runs.
 
-  * **Review (`0.60 – 0.89`)**: Moves suspicious emails to `[Gmail]/Spam` for manual review.
+---
 
-  * **Keep (`< 0.60`)**: Leaves legitimate (`ham`) emails untouched in `INBOX`.
+## Key Engineering Highlights
 
-* **Explainable Predictions**: Returns the top 5 word n-gram triggers pushing each prediction toward spam.
+- **Hybrid Feature Engineering (`FeatureUnion`)**: Combines three parallel feature branches in `train_model.py`:
+  - **Word TF-IDF (`1–2` n-grams)**: Uses `sublinear_tf=True`, `max_df=0.95`, and custom stopwords extended with SMS/chat slang (`u`, `ur`, `im`, `dont`, etc.).
+  - **Character TF-IDF (`3–5` char_wb n-grams)**: Captures obfuscated spam terms and spelling variations (capped at `15,000` features).
+  - **Behavioral Signals (`TextStatsExtractor` + `StandardScaler`)**: Extracts 5 numeric features—character length, uppercase ratio, digit count, `!` count, and URL count.
+- **Signal-Preserving Normalization**: `clean_text()` replaces URLs (`urltoken`), emails (`emailtoken`), currency amounts (`moneytoken`), and 6+ digit numbers (`phonetoken`) before stripping punctuation so high-signal spam patterns remain intact.
+- **Class-Imbalance & False-Positive Control**: Trains `LogisticRegression(class_weight="balanced", solver="liblinear")` alongside a `MultinomialNB` baseline on a 75/25 stratified split, paired with a conservative `0.90` auto-delete threshold to protect legitimate mail.
+- **Prediction Explainability**: `get_top_triggers()` multiplies each message's word TF-IDF vector by the learned classifier coefficients to surface the exact terms driving a spam verdict.
 
-* **FastAPI Service & Live Dashboard**: Includes a built-in web UI at `http://localhost:8000/` to test messages interactively and inspect recent filter logs.
-
-* **Feedback Loop for Retraining**: Collects user corrections (`ham` / `spam`) via `POST /feedback` into `feedback.csv`, which automatically merges into training when re-running `train_model.py`.
-
-* **Zero-OAuth IMAP Worker + Optional n8n Workflow**: Polls unread Gmail messages using a standard Gmail App Password (`gmail_worker.py`), or integrates with `n8n_gmail_nlp_filter.json`.
+---
 
 ## Project Structure
 
-| File | Description | 
-| ----- | ----- | 
-| `train_model.py` | Preprocesses data, trains a `MultinomialNB` baseline and the hybrid `FeatureUnion` + `LogisticRegression` pipeline, and exports `spam_filter_pipeline.joblib`. | 
-| `api.py` | FastAPI service exposing `/predict`, `/logs`, `/feedback`, `/health`, and the web dashboard at `/`. | 
-| `gmail_worker.py` | Background IMAP worker that polls `INBOX` for `UNSEEN` emails, scores them via `api.py`, and moves spam to Trash or Spam. | 
-| `spam_dataset.csv` | Starter labeled dataset (135 messages: 75 `ham`, 60 `spam`). | 
-| `requirements.txt` | Python dependencies (`scikit-learn`, `pandas`, `numpy`, `joblib`, `fastapi`, `uvicorn`, `pydantic`). | 
-| `Dockerfile` | Builds the `python:3.11-slim` image and trains the model at build time. | 
-| `docker-compose.yml` | Orchestrates the `nlp-api` and `gmail-worker` containers with persistent CSV volumes. | 
-| `.env.example` | Environment variable template for Gmail credentials, polling interval, and score thresholds. | 
-| `n8n_gmail_nlp_filter.json` | Optional n8n workflow for 15-minute inbox polling and weekly Sunday cleanup of the `SPAM` label. | 
+| File | Responsibility |
+| :--- | :--- |
+| `train_model.py` | Data loading (`spam_dataset.csv` + `feedback.csv`), text normalization, `FeatureUnion` pipeline training, evaluation, and `joblib` export. |
+| `api.py` | FastAPI application (`v1.1.0`) serving `/predict`, `/logs`, `/feedback`, `/health`, and the live HTML/JS testing dashboard at `/`. |
+| `gmail_worker.py` | Standalone IMAP polling daemon that authenticates via App Password and executes `delete` / `review` folder actions. |
+| `spam_dataset.csv` | Starter labeled dataset containing `135` messages (`75` ham, `60` spam). |
+| `Dockerfile` & `docker-compose.yml` | Builds the `python:3.11-slim` image, trains the model at build time, and orchestrates `nlp-api` and `gmail-worker` with mounted CSV volumes. |
+| `n8n_gmail_nlp_filter.json` | Optional n8n workflow for 15-minute inbox polling and weekly Sunday `SPAM` cleanup. |
+| `.env.example` & `requirements.txt` | Environment configuration template and pinned minimum Python dependencies. |
+
+---
 
 ## Quick Start
 
-### 1. Configure Environment Variables
+### 1. Configure Environment
 
-Copy `.env.example` to `.env` and add your Gmail address and 16-character Google App Password (generated under **Google Account → Security → 2-Step Verification → App passwords**):
-
-```
+```bash
 cp .env.example .env
-
 ```
 
-```
-GMAIL_USER=your.email@gmail.com
-GMAIL_APP_PASSWORD=xxxx-xxxx-xxxx-xxxx
-CHECK_INTERVAL_SECONDS=60
-DELETE_THRESHOLD=0.90
-REVIEW_THRESHOLD=0.60
+Set `GMAIL_USER` and `GMAIL_APP_PASSWORD` (16-character Google App Password) in `.env`, along with optional thresholds (`DELETE_THRESHOLD=0.90`, `REVIEW_THRESHOLD=0.60`, `CHECK_INTERVAL_SECONDS=60`).
 
-```
+### 2. Run with Docker Compose
 
-### 2. Run with Docker Compose (Recommended)
-
-```
+```bash
 docker compose up --build
-
 ```
 
-This starts both `nlp-api` (port `8000`) and `gmail-worker`, and mounts `feedback.csv` and `filter_logs.csv` for persistence.
+### 3. Or Run Locally
 
-### 3. Or Run Locally Without Docker
-
-```
+```bash
 pip install -r requirements.txt
 python train_model.py --data spam_dataset.csv
 uvicorn api:app --host 0.0.0.0 --port 8000 &
 NLP_API_URL=http://localhost:8000/predict python gmail_worker.py
-
 ```
 
-Open `http://localhost:8000/` in your browser to test emails and monitor live filter logs.
+Open `http://localhost:8000/` to test emails interactively and view live filter logs.
+
+---
 
 ## API Reference
 
-| Endpoint | Method | Description | 
-| ----- | ----- | ----- | 
-| `/` | `GET` | Interactive web dashboard for testing messages and viewing recent logs. | 
-| `/health` | `GET` | Health check returning `{"status": "ok", "model_loaded": true}`. | 
-| `/predict` | `POST` | Classifies `{ "subject": "...", "body": "...", "sender": "..." }` and returns `label`, `spam_probability`, `action`, and `top_triggers`. | 
-| `/logs` | `GET` | Returns recorded prediction logs from `filter_logs.csv`. | 
-| `/feedback` | `POST` | Saves `{ "label": "ham" | "spam", "message": "..." }` to `feedback.csv` for future retraining. | 
+| Endpoint | Method | Purpose |
+| :--- | :--- | :--- |
+| `/` | `GET` | Interactive web dashboard for testing messages and viewing the last 10 logs. |
+| `/health` | `GET` | Service and model readiness check (`{"status": "ok", "model_loaded": true}`). |
+| `/predict` | `POST` | Classifies `{subject, body, sender}` and returns `{label, spam_probability, action, top_triggers}`. |
+| `/logs` | `GET` | Returns prediction history from `filter_logs.csv`. |
+| `/feedback` | `POST` | Appends `{label, message}` (`ham` \| `spam`) to `feedback.csv` for retraining. |
 
-### Example Prediction Request
+---
 
-```
-curl -X POST http://localhost:8000/predict \
-  -H "Content-Type: application/json" \
-  -d '{
-    "subject": "URGENT: Claim your $1,000 prize!",
-    "body": "Click http://bit.ly/win-now to verify your account immediately.",
-    "sender": "promo@example.com"
-  }'
+## Retraining with Feedback
 
-```
-
-## Retraining with User Feedback
-
-As you submit corrections through `POST /feedback`, they are stored in `feedback.csv`. To retrain the pipeline with both `spam_dataset.csv` and your feedback data:
-
-```
+```bash
 python train_model.py --data spam_dataset.csv --feedback feedback.csv --out spam_filter_pipeline.joblib
-
 ```
 
-## Optional: n8n Integration
+---
 
-If you prefer visual workflow automation over `gmail_worker.py`, import `n8n_gmail_nlp_filter.json` into n8n. The workflow:
+## Planned Improvements
 
-1. Polls unread `INBOX` emails every 15 minutes.
+- Expand training benchmarks to large public email/SMS corpora (e.g., Enron-Spam) and publish cross-validated precision, recall, and ROC-AUC metrics.
+- Add automated `pytest` coverage for `clean_text()`, `TextStatsExtractor`, and FastAPI `/predict` and `/feedback` endpoints.
 
-2. Sends each email to `http://nlp-api:8000/predict` (use `http://localhost:8000/predict` if running n8n outside Docker).
-
-3. Routes `delete` actions to Gmail delete and `review` actions to the `SPAM` label.
-
-4. Runs a weekly Sunday cleanup to purge messages in `SPAM`.
-
+---
 
 ## Author & Credits
 
