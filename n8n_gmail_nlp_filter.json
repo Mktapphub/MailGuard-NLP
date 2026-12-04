@@ -1,0 +1,315 @@
+{
+  "name": "NLP Gmail Spam Filter & Auto-Deleter",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111101",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [
+        240,
+        300
+      ],
+      "typeVersion": 1.2
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": 20,
+        "filters": {
+          "labelIds": [
+            "INBOX"
+          ],
+          "q": "is:unread"
+        }
+      },
+      "id": "11111111-1111-4111-8111-111111111102",
+      "name": "Get Unread Inbox Emails",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        460,
+        300
+      ],
+      "typeVersion": 2.1
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "http://nlp-api:8000/predict",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ subject: $json.subject || '', body: $json.textPlain || $json.snippet || '', sender: $json.from || '' }) }}",
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111103",
+      "name": "Score Email with NLP API",
+      "type": "n8n-nodes-base.httpRequest",
+      "position": [
+        680,
+        300
+      ],
+      "typeVersion": 4.2
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "delete",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Delete Spam"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict"
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "review",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Flag for Review"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "11111111-1111-4111-8111-111111111104",
+      "name": "Route by NLP Action",
+      "type": "n8n-nodes-base.switch",
+      "position": [
+        900,
+        300
+      ],
+      "typeVersion": 3.2
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "messageId": "={{ $('Get Unread Inbox Emails').item.json.id }}"
+      },
+      "id": "11111111-1111-4111-8111-111111111105",
+      "name": "Delete High-Confidence Spam",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        1160,
+        200
+      ],
+      "typeVersion": 2.1
+    },
+    {
+      "parameters": {
+        "operation": "addLabels",
+        "messageId": "={{ $('Get Unread Inbox Emails').item.json.id }}",
+        "labelIds": [
+          "SPAM"
+        ]
+      },
+      "id": "11111111-1111-4111-8111-111111111106",
+      "name": "Move Suspicious Email to SPAM",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        1160,
+        400
+      ],
+      "typeVersion": 2.1
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks"
+            }
+          ]
+        }
+      },
+      "id": "a4fa3e50-5b63-4e69-97eb-534b1170ebab",
+      "name": "Trigger at Sunday midnight",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "position": [
+        240,
+        620
+      ],
+      "typeVersion": 1.2
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "returnAll": true,
+        "filters": {
+          "labelIds": [
+            "SPAM"
+          ]
+        }
+      },
+      "id": "b755451e-7fc3-4c3b-b669-69d700c38fa4",
+      "name": "Get all SPAM emails",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        460,
+        620
+      ],
+      "webhookId": "c47419de-278c-40d1-a5da-c9414d3f89c6",
+      "typeVersion": 2.1
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "messageId": "={{ $json.id }}"
+      },
+      "id": "286e5c34-18ab-46da-b184-cfabf796b21d",
+      "name": "Delete SPAM emails",
+      "type": "n8n-nodes-base.gmail",
+      "position": [
+        680,
+        620
+      ],
+      "webhookId": "46b0fe0f-cc00-4994-8364-9048c888e9ef",
+      "typeVersion": 2.1
+    },
+    {
+      "parameters": {
+        "content": "## NLP API Connection\nIn Docker Compose, `http://nlp-api:8000/predict` connects directly to the Python NLP service.\nIf running n8n locally via npm, change it to `http://localhost:8000/predict`.\n\n- **>= 90% spam:** Deleted immediately\n- **60% - 89% spam:** Moved to SPAM\n- **< 60% spam:** Kept in Inbox",
+        "height": 240,
+        "width": 340,
+        "color": 5
+      },
+      "id": "11111111-1111-4111-8111-111111111107",
+      "name": "Sticky Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "position": [
+        620,
+        20
+      ],
+      "typeVersion": 1
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Unread Inbox Emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Unread Inbox Emails": {
+      "main": [
+        [
+          {
+            "node": "Score Email with NLP API",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Score Email with NLP API": {
+      "main": [
+        [
+          {
+            "node": "Route by NLP Action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by NLP Action": {
+      "main": [
+        [
+          {
+            "node": "Delete High-Confidence Spam",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Move Suspicious Email to SPAM",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger at Sunday midnight": {
+      "main": [
+        [
+          {
+            "node": "Get all SPAM emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get all SPAM emails": {
+      "main": [
+        [
+          {
+            "node": "Delete SPAM emails",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "",
+  "meta": {
+    "templateId": "4285",
+    "instanceId": "6ebcc2badc17a439d735aa11735fe04022e0c9defd1ae3046b3075401768eeec"
+  },
+  "nodeGroups": [],
+  "id": "BOXHt8L4E1Gfox1u",
+  "tags": []
+}

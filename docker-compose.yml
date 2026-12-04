@@ -1,0 +1,24 @@
+services:
+  nlp-api:
+    build: .
+    container_name: nlp-spam-filter-api
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./feedback.csv:/app/feedback.csv
+      - ./filter_logs.csv:/app/filter_logs.csv
+    restart: unless-stopped
+
+  gmail-worker:
+    build: .
+    container_name: gmail-nlp-worker
+    env_file:
+      - .env
+    environment:
+      - NLP_API_URL=http://nlp-api:8000/predict
+    command: ["python", "gmail_worker.py"]
+    depends_on:
+      - nlp-api
+    restart: unless-stopped
