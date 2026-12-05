@@ -10,14 +10,14 @@
 | :--- | :--- |
 | **Machine Learning & NLP** | `scikit-learn` (`FeatureUnion`, `TfidfVectorizer`, `LogisticRegression`, `MultinomialNB`), `pandas`, `numpy`, `joblib` |
 | **Backend & Web UI** | `FastAPI`, `Uvicorn`, `Pydantic`, HTML/JavaScript dashboard |
-| **Email Automation** | Python `imaplib` + `email` worker, optional `n8n` workflow (`n8n_gmail_nlp_filter.json`) |
+| **Email Automation** | Python `imaplib` + `email` worker, optional `n8n` workflow (`spam_delete.json`) |
 | **Infrastructure** | `Docker`, `Docker Compose`, `.env` configuration, CSV-backed logging & feedback persistence |
 
 ---
 
 ## System Architecture
 
-1. **Ingestion (`gmail_worker.py` or `n8n_gmail_nlp_filter.json`)**: Polls Gmail `INBOX` via `IMAP4_SSL` for `UNSEEN` messages, decodes MIME headers and plain-text bodies, and sends `{subject, body, sender}` to the inference API.
+1. **Ingestion (`gmail_worker.py` or `spam_delete.json`)**: Polls Gmail `INBOX` via `IMAP4_SSL` for `UNSEEN` messages, decodes MIME headers and plain-text bodies, and sends `{subject, body, sender}` to the inference API.
 2. **Inference (`api.py`)**: Scores the email using the pre-trained `spam_filter_pipeline.joblib`, extracts the top 5 word n-gram spam triggers, logs the prediction to `filter_logs.csv`, and returns an action (`delete`, `review`, or `keep`).
 3. **Automated Routing**:
    - `delete` (`>= 0.90`): Moves high-confidence spam to `[Gmail]/Trash` and flags it `\Deleted`.
@@ -48,7 +48,7 @@
 | `gmail_worker.py` | Standalone IMAP polling daemon that authenticates via App Password and executes `delete` / `review` folder actions. |
 | `spam_dataset.csv` | Starter labeled dataset containing `135` messages (`75` ham, `60` spam). |
 | `Dockerfile` & `docker-compose.yml` | Builds the `python:3.11-slim` image, trains the model at build time, and orchestrates `nlp-api` and `gmail-worker` with mounted CSV volumes. |
-| `n8n_gmail_nlp_filter.json` | Optional n8n workflow for 15-minute inbox polling and weekly Sunday `SPAM` cleanup. |
+| `spam_delete.json` | Optional n8n workflow for 15-minute inbox polling and weekly Sunday `SPAM` cleanup. |
 | `.env.example` & `requirements.txt` | Environment configuration template and pinned minimum Python dependencies. |
 
 ---
