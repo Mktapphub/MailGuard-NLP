@@ -10,7 +10,7 @@
 | :--- | :--- |
 | **Machine Learning & NLP** | `scikit-learn` (`FeatureUnion`, `TfidfVectorizer`, `LogisticRegression`, `MultinomialNB`), `pandas`, `numpy`, `joblib` |
 | **Backend & Web UI** | `FastAPI`, `Uvicorn`, `Pydantic`, HTML/JavaScript dashboard |
-| **Email Automation** | Python `imaplib` + `email` worker, optional `n8n` workflow (`spam_delete.json`) |
+| **Email Automation** | Python `imaplib` + `email` worker, optional `` workflow (`spam_delete.json`) |
 | **Infrastructure** | `Docker`, `Docker Compose`, `.env` configuration, CSV-backed logging & feedback persistence |
 
 ---
@@ -48,7 +48,7 @@
 | `gmail_worker.py` | Standalone IMAP polling daemon that authenticates via App Password and executes `delete` / `review` folder actions. |
 | `spam_dataset.csv` | Starter labeled dataset containing `135` messages (`75` ham, `60` spam). |
 | `Dockerfile` & `docker-compose.yml` | Builds the `python:3.11-slim` image, trains the model at build time, and orchestrates `nlp-api` and `gmail-worker` with mounted CSV volumes. |
-| `spam_delete.json` | Optional n8n workflow for 15-minute inbox polling and weekly Sunday `SPAM` cleanup. |
+| `spam_delete.json` | Optional  workflow for 15-minute inbox polling and weekly Sunday `SPAM` cleanup. |
 | `.env.example` & `requirements.txt` | Environment configuration template and pinned minimum Python dependencies. |
 
 ---
